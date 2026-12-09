@@ -55,23 +55,69 @@ function diagnose(kind, status, html) {
 
 const slimVals = v => v && v.value ? { value: v.value, overallTrend: v.overallTrend ?? null } : null;
 
+// KTC (late Nov 2026) stopped inlining players: the page ships `playersArray = []` and loads
+// /<route>-rankings/player-pool?v=<playersVersion>&sr=<schemaRev> via dataCache.js. That
+// endpoint 403s without the page's session cookie + Referer, so we fetch the page first.
+const ROUTES = { dynasty: 'dynasty', redraft: 'fantasy' };
+
+function cookieHeader(res) {
+  const raw = typeof res.headers.getSetCookie === 'function' ? res.headers.getSetCookie() : [];
+  return raw.map(c => c.split(';')[0]).join('; ');
+}
+
+async function schemaRev(html) {
+  const src = (html.match(/src="([^"]*dataCache\.js[^"]*)"/) || [])[1];
+  if (!src) return '2';
+  try {
+    const js = await (await fetch(new URL(src, 'https://keeptradecut.com'), { headers: { 'User-Agent': UA } })).text();
+    return (js.match(/KTC_DATA_CACHE_SCHEMA_REV\s*=\s*['"]?([^'";\s]+)/) || [])[1] || '2';
+  } catch { return '2'; }
+}
+
+function parseIds(html) {
+  const m = html.match(/var filteredPlayersIds = (\[[^\]]*\])/);
+  try { return m ? JSON.parse(m[1]) : null; } catch { return null; }
+}
+
+async function fetchPool(kind, pageRes, html) {
+  const version = (html.match(/playersVersion = '([^']+)'/) || [])[1];
+  if (!version) return null;
+  const url = `https://keeptradecut.com/${ROUTES[kind]}-rankings/player-pool?v=${encodeURIComponent(version)}&sr=${encodeURIComponent(await schemaRev(html))}`;
+  const res = await fetch(url, {
+    headers: {
+      'User-Agent': UA, 'Accept': 'application/json, */*', 'Accept-Language': 'en-US,en;q=0.9',
+      'Referer': PAGES[kind], 'Cookie': cookieHeader(pageRes), 'X-KTC-Players-Version': version
+    }
+  });
+  if (!res.ok) { console.warn(`[${kind}] player-pool HTTP ${res.status}`); return null; }
+  let pool = await res.json();
+  if (!Array.isArray(pool)) pool = Object.values(pool).find(Array.isArray) || [];
+  // Match the page's own filter (positions/format from the URL), same as ktcFilterPlayerPool.
+  const ids = parseIds(html);
+  if (ids && ids.length) { const want = new Set(ids); const f = pool.filter(p => want.has(p.playerID)); if (f.length >= 50) pool = f; }
+  return pool;
+}
+
 async function pull(kind) {
   const res = await fetch(PAGES[kind], {
     headers: { 'User-Agent': UA, 'Accept': 'text/html,application/xhtml+xml', 'Accept-Language': 'en-US,en;q=0.9' }
   });
   if (!res.ok) throw new Error(`${kind}: HTTP ${res.status}`);
   const html = await res.text();
-  const arr = extractPlayersArray(html);
+  let arr = extractPlayersArray(html);                    // old inline format, if it ever returns
+  if (!Array.isArray(arr) || arr.length < 50) arr = await fetchPool(kind, res, html);
   if (!Array.isArray(arr) || arr.length < 50) {
     diagnose(kind, res.status, html);
-    throw new Error(`${kind}: playersArray not found`);
+    throw new Error(`${kind}: player data not found (inline or player-pool)`);
   }
-  return arr.map(p => ({
+  const rows = arr.map(p => ({
     playerName: p.playerName,
     position: p.position,
     oneQBValues: slimVals(p.oneQBValues),
     superflexValues: slimVals(p.superflexValues)
   })).filter(p => p.playerName && (p.oneQBValues || p.superflexValues));
+  if (rows.length < 50) throw new Error(`${kind}: only ${rows.length} rows with values`);
+  return rows;
 }
 
 const dynasty = await pull('dynasty'); // let this throw — no point writing without it

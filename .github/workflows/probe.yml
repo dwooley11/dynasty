@@ -1,4 +1,4 @@
 name: probe
 on: { push: { branches: [ktc-probe] } }
 jobs:
-  p: { runs-on: ubuntu-latest, steps: [ {uses: actions/checkout@v4}, {uses: actions/setup-node@v4, with: {node-version: 22}}, {run: node probe/probe.mjs} ] }
+  p: { runs-on: ubuntu-latest, steps: [ {uses: actions/checkout@v4}, {uses: actions/setup-node@v4, with: {node-version: 22}}, {run: "node scripts/fetch-ktc.mjs && node -e \"const d=require('./data/ktc.json');console.log('DYN',d.dynasty.length,'RED',d.redraft.length,JSON.stringify(d.dynasty.slice(0,3)))\""} ] }
