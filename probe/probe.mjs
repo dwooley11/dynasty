@@ -1,16 +1,19 @@
 const UA='Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36';
 const B='https://keeptradecut.com';
-const h=await (await fetch(B+'/dynasty-rankings?page=0&filters=QB|WR|RB|TE|RDP&format=2',{headers:{'User-Agent':UA}})).text();
+const page=B+'/dynasty-rankings?page=0&filters=QB|WR|RB|TE|RDP&format=2';
+const pr=await fetch(page,{headers:{'User-Agent':UA,'Accept':'text/html'}});
+const h=await pr.text();
+const cookies=(pr.headers.getSetCookie?.()||[]).map(c=>c.split(';')[0]);
+console.log('## cookies',cookies.map(c=>c.split('=')[0]));
 const js=h.match(/src="([^"]*dataCache\.js[^"]*)"/)[1];
 const t=await (await fetch(new URL(js,B),{headers:{'User-Agent':UA}})).text();
-for (const k of ['KTC_PLAYERS_VERSION_HEADER','function ktcFetchVersionedData']){const i=t.indexOf(k);console.log('##',k,JSON.stringify(t.slice(i,i+1800)));}
+let i=t.indexOf('function ktcDataCacheNetworkFetch');console.log('## NF',JSON.stringify(t.slice(i,i+1500)));
+const sr=(t.match(/KTC_DATA_CACHE_SCHEMA_REV\s*=\s*['"]?([^'";\s]+)/)||[])[1];console.log('## sr',sr);
 const ver=h.match(/playersVersion = '([^']+)'/)[1];
-const hdr=(t.match(/KTC_PLAYERS_VERSION_HEADER\s*=\s*['"]([^'"]+)/)||[])[1];
-for (const [label,extra] of [['plain',{}],['ver?v',null],['hdr',hdr?{[hdr]:ver}:{}]]){
-  const url=B+'/dynasty-rankings/player-pool'+(extra===null?'?v='+encodeURIComponent(ver):'');
-  const r=await fetch(url,{headers:{'User-Agent':UA,'Accept':'application/json',...(extra||{})}});
-  const body=await r.text();
-  console.log('>>',label,r.status,r.headers.get('content-type'),body.length,body.slice(0,300));
-  try{const j=JSON.parse(body);const a=Array.isArray(j)?j:Object.values(j).find(Array.isArray);console.log('   arr',a?.length,a&&Object.keys(a[0]).join(','));}catch(e){console.log('   notjson')}
+const url=B+'/dynasty-rankings/player-pool?v='+encodeURIComponent(ver)+'&sr='+encodeURIComponent(sr);
+const base={'User-Agent':UA,'Accept':'application/json, */*','Referer':page,'Cookie':cookies.join('; ')};
+for (const [label,hd] of [['cookie',{}],['cookie+hdr',{'X-KTC-Players-Version':ver}],['cookie+hdr+xhr',{'X-KTC-Players-Version':ver,'X-Requested-With':'XMLHttpRequest','Sec-Fetch-Site':'same-origin','Sec-Fetch-Mode':'cors'}]]){
+  const r=await fetch(url,{headers:{...base,...hd}});const body=await r.text();
+  console.log('>>',label,r.status,r.headers.get('content-type'),body.length,body.slice(0,200).replace(/\s+/g,' '));
+  try{const j=JSON.parse(body);const a=Array.isArray(j)?j:Object.values(j).find(Array.isArray);console.log('   arr',a?.length,a&&Object.keys(a[0]).join(','));}catch{}
 }
-const r2=await fetch(B+'/fantasy-rankings/player-pool',{headers:{'User-Agent':UA,'Accept':'application/json'}});const b2=await r2.text();console.log('>> fantasy',r2.status,b2.length,b2.slice(0,200));
